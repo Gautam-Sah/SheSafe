@@ -1,0 +1,24 @@
+{
+  "name": "women-safety",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Women Safety Android application - Expo mobile client and Express/MongoDB backend",
+  "workspaces": [
+    "backend",
+    "mobile"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev -w backend",
+    "dev:mobile": "npm run start -w mobile",
+    "build:backend": "npm run build -w backend",
+    "test": "npm test -w backend",
+    "typecheck": "npm run typecheck -w backend && npm run typecheck -w mobile",
+    "android": "npm run android -w mobile"
+  },
+  "devDependencies": {
+    "react": "^19.3.0"
+  },
+  "overrides": {
+    "react-dom": "19.3.0"
+  }
+}

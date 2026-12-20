@@ -1,7 +1,9 @@
-import { EmergencyContact } from '../../models/EmergencyContact.js';
 import type { EmergencySessionDocument } from '../../models/EmergencySession.js';
 import { User } from '../../models/User.js';
-import { emitToEmergency, emitToUser } from '../../sockets/io.js';
+import { emitToEmergency, emitToUser, emitToUsers } from '../../sockets/io.js';
+import { guardianUserIds } from '../contacts/guardians.js';
+import { sendPush } from '../push/push.service.js';
+import { connectionOf, type Connection } from '../presence/connection.js';
 
 export interface EmergencyAlertPayload {
   emergencyId: string;
@@ -12,6 +14,9 @@ export interface EmergencyAlertPayload {
   startedAt: string;
   lastLatitude: number | null;
   lastLongitude: number | null;
+  lastLocationAt: string | null;
+  lastSeenAt: string | null;
+  connection: Connection;
 }
 
 export async function buildAlert(
@@ -28,29 +33,39 @@ export async function buildAlert(
     startedAt: session.startedAt.toISOString(),
     lastLatitude: session.lastLatitude,
     lastLongitude: session.lastLongitude,
+    lastLocationAt: session.lastLocationAt?.toISOString() ?? null,
+    lastSeenAt: session.lastSeenAt?.toISOString() ?? null,
+    connection: connectionOf(session.lastSeenAt),
   };
 }
 
-/** Alerts connected users whose account phone matches one of the owner's contacts. */
+/** Alerts every account whose phone matches one of the owner's contacts, even with SheSafe closed. */
 export async function notifyEmergencyCreated(session: EmergencySessionDocument): Promise<void> {
   const alert = await buildAlert(session);
   if (!alert) return;
 
   emitToUser(alert.ownerId, 'emergency:created', alert);
 
-  const contacts = await EmergencyContact.find({ userId: session.userId }).select('phone').lean();
-  if (contacts.length === 0) return;
+  const guardians = await guardianUserIds(alert.ownerId);
+  emitToUsers(guardians, 'emergency:alert', alert);
+  void sendPush(guardians, {
+    title: `${alert.ownerName} needs help`,
+    body: 'They started an SOS. Tap to see their location.',
+    data: { emergencyId: alert.emergencyId },
+  });
+}
 
-  const guardianUsers = await User.find({
-    phone: { $in: contacts.map((contact) => contact.phone) },
-    _id: { $ne: session.userId },
-  })
-    .select('_id')
-    .lean();
-
-  for (const guardian of guardianUsers) {
-    emitToUser(guardian._id.toString(), 'emergency:alert', alert);
-  }
+/** Tells the owner and every contact how fresh the last known location is. */
+export async function notifyEmergencyPresence(session: EmergencySessionDocument): Promise<void> {
+  const ownerId = session.userId.toString();
+  emitToUsers([ownerId, ...(await guardianUserIds(ownerId))], 'emergency:presence', {
+    emergencyId: session.id,
+    lastLatitude: session.lastLatitude,
+    lastLongitude: session.lastLongitude,
+    lastLocationAt: session.lastLocationAt?.toISOString() ?? null,
+    lastSeenAt: session.lastSeenAt?.toISOString() ?? null,
+    connection: connectionOf(session.lastSeenAt),
+  });
 }
 
 export async function notifyEmergencyResolved(session: EmergencySessionDocument): Promise<void> {
@@ -59,6 +74,16 @@ export async function notifyEmergencyResolved(session: EmergencySessionDocument)
     status: session.status,
     resolvedAt: session.resolvedAt?.toISOString() ?? null,
   };
-  emitToUser(session.userId.toString(), 'emergency:resolved', payload);
+  const ownerId = session.userId.toString();
+  // Contacts who never opened the live view also need to see that it ended.
+  const guardians = await guardianUserIds(ownerId);
+  emitToUsers([ownerId, ...guardians], 'emergency:resolved', payload);
   emitToEmergency(session.id, 'emergency:resolved', payload);
+  const owner = await User.findById(ownerId).select('name').lean();
+  if (!owner) return;
+  void sendPush(guardians, {
+    title: `${owner.name}'s SOS has ended`,
+    body: 'It was ended from their phone.',
+    data: { emergencyId: session.id },
+  });
 }

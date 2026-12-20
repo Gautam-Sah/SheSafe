@@ -5,6 +5,7 @@ import { corsOrigins } from '../config/env.js';
 import { Device } from '../models/Device.js';
 import * as emergencyService from '../modules/emergency/emergency.service.js';
 import { locationUpdateSchema } from '../modules/emergency/emergency.schema.js';
+import { heartbeatSchema, recordPresence } from '../modules/presence/presence.service.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { emergencyRoom, setSocketServer, userRoom } from './io.js';
 
@@ -13,6 +14,12 @@ const joinSchema = z.object({
 });
 
 type Ack = (response: { ok?: boolean; error?: string }) => void;
+type HeartbeatAck = (response: {
+  ok?: boolean;
+  error?: string;
+  emergencyActive?: boolean;
+  tripActive?: boolean;
+}) => void;
 
 export function initSocketServer(httpServer: http.Server): Server {
   const io = new Server(httpServer, {
@@ -97,6 +104,19 @@ export function initSocketServer(httpServer: http.Server): Server {
         ack?.({ ok: true });
       } catch (error) {
         ack?.({ error: error instanceof Error ? error.message : 'Location update failed' });
+      }
+    });
+
+    socket.on('presence:heartbeat', async (payload: unknown, ack?: HeartbeatAck) => {
+      const parsed = heartbeatSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ error: 'Invalid heartbeat' });
+        return;
+      }
+      try {
+        ack?.({ ok: true, ...(await recordPresence(userId, parsed.data)) });
+      } catch {
+        ack?.({ error: 'Heartbeat failed' });
       }
     });
 

@@ -6,7 +6,9 @@ import * as emergencyController from './emergency.controller.js';
 import {
   createEmergencySchema,
   emergencyIdSchema,
+  locationBatchSchema,
   locationUpdateSchema,
+  resolveEmergencySchema,
 } from './emergency.schema.js';
 
 export const emergencyRouter = Router();
@@ -30,6 +32,7 @@ emergencyRouter.get(
 emergencyRouter.patch(
   '/:id/resolve',
   validateParams(emergencyIdSchema),
+  validateBody(resolveEmergencySchema),
   asyncHandler(emergencyController.resolve),
 );
 emergencyRouter.get(
@@ -42,4 +45,9 @@ locationRouter.post(
   '/update',
   validateBody(locationUpdateSchema),
   asyncHandler(emergencyController.updateLocation),
+);
+locationRouter.post(
+  '/batch',
+  validateBody(locationBatchSchema),
+  asyncHandler(emergencyController.uploadBatch),
 );

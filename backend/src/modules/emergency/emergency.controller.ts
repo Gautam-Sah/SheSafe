@@ -34,7 +34,11 @@ export async function detail(req: Request, res: Response) {
 
 export async function resolve(req: Request, res: Response) {
   if (!req.userId) throw ApiError.unauthorized();
-  const emergency = await emergencyService.resolveEmergency(req.userId, emergencyId(req));
+  const emergency = await emergencyService.resolveEmergency(
+    req.userId,
+    emergencyId(req),
+    req.body,
+  );
   res.json({ emergency });
 }
 
@@ -42,6 +46,11 @@ export async function locationHistory(req: Request, res: Response) {
   if (!req.userId) throw ApiError.unauthorized();
   const locations = await emergencyService.getLocationHistory(req.userId, emergencyId(req));
   res.json({ locations });
+}
+
+export async function uploadBatch(req: Request, res: Response) {
+  if (!req.userId) throw ApiError.unauthorized();
+  res.json(await emergencyService.recordLocationBatch(req.userId, req.body));
 }
 
 export async function updateLocation(req: Request, res: Response) {

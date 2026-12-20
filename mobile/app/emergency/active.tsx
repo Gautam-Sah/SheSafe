@@ -12,6 +12,8 @@ import { colors, fonts, radius, shadow, spacing } from '../../src/constants/them
 import { staticMapUrl } from '../../src/services/places';
 import { useContactsStore } from '../../src/store/contactsStore';
 import { useEmergencyStore } from '../../src/store/emergencyStore';
+import { useFeedStore } from '../../src/store/feedStore';
+import { useNetworkStore } from '../../src/store/networkStore';
 import { useAuthStore } from '../../src/store/authStore';
 import { getApiErrorMessage } from '../../src/utils/errors';
 
@@ -33,8 +35,11 @@ function formatTime(value: string | null): string {
 export default function ActiveEmergencyScreen() {
   const session = useEmergencyStore((state) => state.session);
   const tracking = useEmergencyStore((state) => state.tracking);
+  const backgroundReady = useFeedStore((state) => state.backgroundReady);
   const trackingError = useEmergencyStore((state) => state.trackingError);
   const error = useEmergencyStore((state) => state.error);
+  const endPending = useEmergencyStore((state) => state.endPending);
+  const online = useNetworkStore((state) => state.state === 'online');
   const resolving = useEmergencyStore((state) => state.resolving);
   const lastLocationAt = useEmergencyStore((state) => state.lastLocationAt);
   const startTracking = useEmergencyStore((state) => state.startTracking);
@@ -83,11 +88,12 @@ export default function ActiveEmergencyScreen() {
   const hasLocation = session.lastLatitude !== null && session.lastLongitude !== null;
   const mapUri =
     hasLocation &&
-    `${staticMapUrl({
-      latitude: session.lastLatitude!,
-      longitude: session.lastLongitude!,
+    // Rounded to about 10 m, so that small GPS movements do not reload the map.
+    staticMapUrl({
+      latitude: Number(session.lastLatitude!.toFixed(4)),
+      longitude: Number(session.lastLongitude!.toFixed(4)),
       zoom: 15,
-    })}&t=${encodeURIComponent(lastLocationAt ?? session.updatedAt)}`;
+    });
 
   const handleResolve = async () => {
     setResolveError(null);
@@ -117,8 +123,12 @@ export default function ActiveEmergencyScreen() {
 
       {resolved ? (
         <MessageBanner
-          tone="success"
-          message="This emergency was resolved. Location sharing has stopped."
+          tone={endPending ? 'info' : 'success'}
+          message={
+            endPending
+              ? "Ended on this phone. Your contacts will be told when you're back online."
+              : 'This emergency was resolved. Location sharing has stopped.'
+          }
         />
       ) : null}
       {error ? <MessageBanner message={error} /> : null}
@@ -152,13 +162,15 @@ export default function ActiveEmergencyScreen() {
       <View style={styles.card}>
         <View style={styles.statusRow}>
           <View
-            style={[styles.statusDot, { backgroundColor: tracking && !resolved ? colors.success : colors.warning }]}
+            style={[styles.statusDot, { backgroundColor: tracking && online && !resolved ? colors.success : colors.warning }]}
           />
           <Text style={styles.statusText}>
             {resolved
               ? 'Sharing stopped'
               : tracking
-                ? 'Sharing every ~10 seconds'
+                ? online
+                  ? 'Sharing every ~10 seconds'
+                  : 'Saving locations to send later'
                 : 'Location sharing is paused'}
           </Text>
           <Text style={styles.statusTime}>Last update {formatTime(lastLocationAt)}</Text>
@@ -166,6 +178,12 @@ export default function ActiveEmergencyScreen() {
 
         {trackingError && !resolved ? (
           <MessageBanner tone="warning" message={trackingError} />
+        ) : null}
+        {tracking && !backgroundReady && !resolved ? (
+          <MessageBanner
+            tone="warning"
+            message="Keep SheSafe open on screen. This phone did not allow sharing in the background."
+          />
         ) : null}
 
         {mapUri ? (

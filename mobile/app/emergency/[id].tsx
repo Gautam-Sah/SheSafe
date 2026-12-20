@@ -5,6 +5,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button } from '../../src/components/Button';
 import { LoadingScreen } from '../../src/components/LoadingScreen';
 import { MessageBanner } from '../../src/components/MessageBanner';
+import { PresenceNotice } from '../../src/components/PresenceNotice';
 import { Screen } from '../../src/components/Screen';
 import { StaticMap } from '../../src/components/StaticMap';
 import { colors, fonts, radius, shadow, spacing } from '../../src/constants/theme';
@@ -13,10 +14,12 @@ import { staticMapUrl } from '../../src/services/places';
 import { getSocket, joinEmergencyRoom, leaveEmergencyRoom } from '../../src/services/socket';
 import type {
   EmergencyOwner,
+  EmergencyPresence,
   EmergencySession,
   LocationPoint,
 } from '../../src/types';
-import { getApiErrorMessage } from '../../src/utils/errors';
+import { useEmergencyStore } from '../../src/store/emergencyStore';
+import { errorKind, getApiErrorMessage } from '../../src/utils/errors';
 
 interface LiveLocationPayload {
   emergencyId: string;
@@ -66,6 +69,8 @@ export default function EmergencyDetailScreen() {
         setError(null);
       } catch (loadError) {
         if (!active) return;
+        // After a failed refresh, keep showing the last known location.
+        if (errorKind(loadError) === 'gone') setEmergency(null);
         setError(getApiErrorMessage(loadError));
       } finally {
         if (active) setLoading(false);
@@ -84,7 +89,7 @@ export default function EmergencyDetailScreen() {
               ...current,
               lastLatitude: payload.latitude,
               lastLongitude: payload.longitude,
-              updatedAt: payload.recordedAt,
+              lastLocationAt: payload.recordedAt,
             }
           : current,
       );
@@ -103,6 +108,10 @@ export default function EmergencyDetailScreen() {
         ].slice(-1000);
       });
     };
+    const onPresence = ({ emergencyId: id, ...seen }: EmergencyPresence) => {
+      if (id !== emergencyId) return;
+      setEmergency((current) => (current ? { ...current, ...seen } : current));
+    };
     const onResolved = (payload: { emergencyId: string; resolvedAt?: string | null }) => {
       if (payload.emergencyId !== emergencyId) return;
       setEmergency((current) =>
@@ -120,6 +129,7 @@ export default function EmergencyDetailScreen() {
     };
 
     socket?.on('emergency:location-updated', onLocation);
+    socket?.on('emergency:presence', onPresence);
     socket?.on('emergency:resolved', onResolved);
     socket?.on('connect', onConnect);
     void joinEmergencyRoom(emergencyId);
@@ -128,15 +138,19 @@ export default function EmergencyDetailScreen() {
       active = false;
       clearInterval(poll);
       socket?.off('emergency:location-updated', onLocation);
+      socket?.off('emergency:presence', onPresence);
       socket?.off('emergency:resolved', onResolved);
       socket?.off('connect', onConnect);
-      leaveEmergencyRoom(emergencyId);
+      // The owner opens this screen too, and must stay in the room of their own SOS.
+      if (useEmergencyStore.getState().session?._id !== emergencyId) {
+        leaveEmergencyRoom(emergencyId);
+      }
     };
   }, [emergencyId]);
 
   if (loading) return <LoadingScreen />;
 
-  if (!emergency || error) {
+  if (!emergency) {
     return (
       <Screen>
         <View style={styles.header}>
@@ -168,11 +182,12 @@ export default function EmergencyDetailScreen() {
     emergency.lastLatitude !== null && emergency.lastLongitude !== null;
   const mapUri =
     hasLocation &&
-    `${staticMapUrl({
-      latitude: emergency.lastLatitude!,
-      longitude: emergency.lastLongitude!,
+    // Rounded to about 10 m, so that small GPS movements do not reload the map.
+    staticMapUrl({
+      latitude: Number(emergency.lastLatitude!.toFixed(4)),
+      longitude: Number(emergency.lastLongitude!.toFixed(4)),
       zoom: 16,
-    })}&t=${encodeURIComponent(emergency.updatedAt)}`;
+    });
 
   return (
     <Screen>
@@ -231,10 +246,17 @@ export default function EmergencyDetailScreen() {
 
       <Text style={styles.sectionTitle}>Location</Text>
       <View style={styles.card}>
-        <View style={styles.metaRow}>
-          <Text style={styles.metaLabel}>Last updated</Text>
-          <Text style={styles.metaValue}>{formatTime(emergency.updatedAt)}</Text>
-        </View>
+        {active ? (
+          <PresenceNotice
+            lastSeenAt={emergency.lastSeenAt}
+            lastLocationAt={emergency.lastLocationAt}
+          />
+        ) : (
+          <View style={styles.metaRow}>
+            <Text style={styles.metaLabel}>Last location</Text>
+            <Text style={styles.metaValue}>{formatTime(emergency.lastLocationAt)}</Text>
+          </View>
+        )}
         {mapUri ? (
           <>
             <StaticMap uri={mapUri} height={190} />

@@ -10,6 +10,19 @@ const envSchema = z.object({
   CORS_ORIGINS: z.string().default('*'),
   GOOGLE_MAPS_API_KEY: z.string().optional(),
   GOOGLE_PLACES_RADIUS_METERS: z.coerce.number().int().positive().max(50000).default(3000),
+  /** Only needed if the Expo project requires an access token to send notifications. */
+  EXPO_ACCESS_TOKEN: z.string().optional(),
+  /** Keys the one-way codes in dead-zone reports. Derived from JWT_SECRET when empty. */
+  ZONE_REPORT_SECRET: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined)
+    .pipe(z.string().min(32).optional()),
+  /** Mobile country codes to keep from cell tower files. India by default. */
+  TOWER_MCCS: z
+    .string()
+    .regex(/^\d{3}(,\d{3})*$/)
+    .default('404,405'),
 });
 
 const parsed = envSchema.safeParse(process.env);

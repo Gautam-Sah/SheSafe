@@ -31,6 +31,8 @@ export interface EmergencySession {
   resolvedAt: string | null;
   lastLatitude: number | null;
   lastLongitude: number | null;
+  lastLocationAt: string | null;
+  lastSeenAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -59,6 +61,36 @@ export interface EmergencyAlert {
   startedAt: string;
   lastLatitude: number | null;
   lastLongitude: number | null;
+  lastLocationAt: string | null;
+  lastSeenAt: string | null;
+}
+
+/** Sent when the server hears from a phone, or notices that it has gone quiet. */
+export interface EmergencyPresence {
+  emergencyId: string;
+  lastLatitude: number | null;
+  lastLongitude: number | null;
+  lastLocationAt: string | null;
+  lastSeenAt: string | null;
+}
+
+export interface Trip {
+  tripId: string;
+  ownerId: string;
+  ownerName: string;
+  ownerPhone: string;
+  startedAt: string;
+  expiresAt: string;
+  lastLatitude: number;
+  lastLongitude: number;
+  lastLocationAt: string;
+  lastSeenAt: string;
+}
+
+export interface TripViewer {
+  name: string;
+  phone: string;
+  hasAccount: boolean;
 }
 
 export interface NearbyFacility {

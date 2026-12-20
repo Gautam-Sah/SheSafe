@@ -1,5 +1,19 @@
 import axios from 'axios';
+import type { ErrorKind } from '../lib/outbox';
 import type { ApiErrorPayload } from '../types';
+
+/**
+ * Only an answer in SheSafe's own format counts as final. A proxy or tunnel that is down can
+ * also return 404, and treating that as final would throw away unsent locations.
+ */
+export function errorKind(error: unknown): ErrorKind {
+  if (!axios.isAxiosError<ApiErrorPayload>(error)) return 'retry';
+  const { response } = error;
+  if (!response) return 'network';
+  if (response.status === 401) return 'auth';
+  const isOurs = typeof response.data?.error === 'string';
+  return isOurs && [400, 404, 409].includes(response.status) ? 'gone' : 'retry';
+}
 
 export function getApiErrorMessage(error: unknown): string {
   if (axios.isAxiosError<ApiErrorPayload>(error)) {

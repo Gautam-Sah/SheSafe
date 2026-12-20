@@ -3,10 +3,15 @@ import axios from 'axios';
 export const API_URL =
   process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') ?? 'http://10.0.2.2:4000/api';
 
+/** ngrok's free plan shows browsers a warning page instead of the answer unless this is sent. */
+export const TUNNEL_HEADERS: Record<string, string> = /\.ngrok(-free)?\.(dev|app|io)(:|\/|$)/.test(API_URL)
+  ? { 'ngrok-skip-browser-warning': '1' }
+  : {};
+
 export const api = axios.create({
   baseURL: API_URL,
   timeout: 15_000,
-  headers: { 'Content-Type': 'application/json' },
+  headers: { 'Content-Type': 'application/json', ...TUNNEL_HEADERS },
 });
 
 let authToken: string | null = null;

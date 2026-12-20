@@ -1,6 +1,6 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Button } from '../../src/components/Button';
 import { FormModal } from '../../src/components/FormModal';
 import { Input } from '../../src/components/Input';
@@ -9,6 +9,8 @@ import { Screen } from '../../src/components/Screen';
 import { colors, fonts, radius, shadow, spacing } from '../../src/constants/theme';
 import { changePassword } from '../../src/services/auth';
 import { useAuthStore } from '../../src/store/authStore';
+import { useEmergencyStore } from '../../src/store/emergencyStore';
+import { useZoneStore } from '../../src/store/zoneStore';
 import { getApiErrorMessage } from '../../src/utils/errors';
 import {
   initials,
@@ -27,6 +29,12 @@ export default function ProfileScreen() {
   const updateProfile = useAuthStore((state) => state.updateProfile);
   const deleteAccount = useAuthStore((state) => state.deleteAccount);
   const logout = useAuthStore((state) => state.logout);
+  const hasUnsentData = useAuthStore((state) => state.hasUnsentData);
+  const contributing = useZoneStore((state) => state.contributing);
+  const setContributing = useZoneStore((state) => state.setContributing);
+  const attribution = useZoneStore((state) => state.attribution);
+  const marked = useZoneStore((state) => state.marked);
+  const clearMarks = useZoneStore((state) => state.clearMarks);
 
   const [notice, setNotice] = useState<Notice>(null);
 
@@ -123,8 +131,16 @@ export default function ProfileScreen() {
     }
   };
 
-  const confirmLogout = () => {
-    Alert.alert('Log out?', 'You will need to sign in again to access your account.', [
+  const confirmLogout = async () => {
+    if (useEmergencyStore.getState().session?.status === 'active') {
+      Alert.alert('Your SOS is still active', 'Resolve your emergency before logging out.');
+      return;
+    }
+    const unsent = await hasUnsentData().catch(() => false);
+    const message = unsent
+      ? "Some updates haven't reached your contacts yet. If you log out now, saved locations will be lost, and your contacts won't be told that your SOS or trip ended until you sign in again."
+      : 'You will need to sign in again to access your account. Any trip you are sharing will end.';
+    Alert.alert('Log out?', message, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Log out', style: 'destructive', onPress: () => void logout() },
     ]);
@@ -195,12 +211,43 @@ export default function ProfileScreen() {
         />
       </View>
 
+      <Text style={styles.sectionTitle}>Dead-zone map</Text>
+      <View style={styles.card}>
+        <View style={styles.row}>
+          <View style={styles.rowText}>
+            <Text style={styles.rowLabelStrong}>Help map dead zones</Text>
+            <Text style={styles.rowLabel}>
+              Shares which 550 m map squares have network, without your name or exact location.
+              Warnings still work when this is off.
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Help map dead zones"
+            value={contributing}
+            onValueChange={(value) => void setContributing(value)}
+            trackColor={{ true: colors.success, false: colors.border }}
+            thumbColor={colors.surface}
+          />
+        </View>
+        {marked.length > 0 ? (
+          <>
+            <View style={styles.divider} />
+            <ActionRow
+              icon="map-marker-off"
+              label={`Remove my marked places (${marked.length})`}
+              onPress={() => void clearMarks()}
+            />
+          </>
+        ) : null}
+        {attribution ? <Text style={styles.rowLabel}>{attribution}</Text> : null}
+      </View>
+
       <Text style={styles.sectionTitle}>Session</Text>
       <View style={styles.card}>
         <ActionRow
           icon="exit-to-app"
           label="Log out"
-          onPress={confirmLogout}
+          onPress={() => void confirmLogout()}
         />
       </View>
 

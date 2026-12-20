@@ -1,5 +1,5 @@
 import type { NearbyFacility } from '../types';
-import { API_URL, api, getAuthToken } from './api';
+import { API_URL, TUNNEL_HEADERS, api, getAuthToken } from './api';
 
 export type FacilityType = 'police' | 'hospital';
 
@@ -50,5 +50,5 @@ export function staticMapUrl({
 
 export function mapImageHeaders(): Record<string, string> | undefined {
   const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : undefined;
+  return token ? { Authorization: `Bearer ${token}`, ...TUNNEL_HEADERS } : undefined;
 }

@@ -22,6 +22,11 @@ export function emitToUser(userId: string, event: string, payload: unknown): voi
   io?.to(userRoom(userId)).emit(event, payload);
 }
 
+export function emitToUsers(userIds: string[], event: string, payload: unknown): void {
+  if (userIds.length === 0) return;
+  io?.to(userIds.map(userRoom)).emit(event, payload);
+}
+
 export function emitToEmergency(emergencyId: string, event: string, payload: unknown): void {
   io?.to(emergencyRoom(emergencyId)).emit(event, payload);
 }

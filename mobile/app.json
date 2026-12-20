@@ -12,7 +12,8 @@
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.VIBRATE"
       ]
     },
     "plugins": [
@@ -29,7 +30,8 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "SheSafe uses your location during an emergency to share it with your trusted contacts."
+          "locationWhenInUsePermission": "SheSafe uses your location during an emergency to share it with your trusted contacts.",
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [
@@ -38,6 +40,14 @@
           "photosPermission": "Allow SheSafe to access your photos so you can choose a photo for the simulated call.",
           "cameraPermission": false,
           "microphonePermission": false
+        }
+      ],
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "color": "#E4002B",
+          "defaultChannel": "sos"
         }
       ]
     ],

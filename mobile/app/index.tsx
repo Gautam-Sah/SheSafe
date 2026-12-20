@@ -1,4 +1,3 @@
-import { Redirect } from 'expo-router';
 import { LoadingScreen } from '../src/components/LoadingScreen';
 import { useAuthStore } from '../src/store/authStore';
 
@@ -7,7 +6,5 @@ export default function Index() {
 
   if (status === 'loading') return <LoadingScreen />;
 
-  return (
-    <Redirect href={status === 'authenticated' ? '/(tabs)' : '/(auth)/login'} />
-  );
+  return null;
 }

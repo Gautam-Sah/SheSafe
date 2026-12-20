@@ -1,5 +1,7 @@
 # Project: Women Safety Android Application
 
+See [about.md](about.md) for the features, tech stack, architecture and current limits.
+
 ## Getting Started
 
 ### Implementation status
@@ -68,11 +70,48 @@ the backend so the key never reaches the app. When **Static Maps API** is enable
 OpenStreetMap image with attribution, so maps work without that API. Enable **Places API (New)**
 for nearby search.
 
-Socket.IO alerts and live updates require both apps to be connected. There is intentionally no
-remote push notification or SMS fallback. A person receives alerts only when they have a SheSafe
+Live updates use Socket.IO. An SOS also sends a push notification, so contacts are alerted while
+SheSafe is closed. There is no SMS fallback. A person receives alerts only when they have a SheSafe
 account whose phone number exactly matches a saved emergency contact. Alerts are shown on their
 Home screen while connected, and active shared emergencies are fetched again when the app opens
 or the socket reconnects.
+
+#### Setting up push notifications (needed once)
+
+1. In the [Firebase console](https://console.firebase.google.com), create a project and add an
+   Android app with the package name `com.shesafe.app`.
+2. Download `google-services.json` into `mobile/`. `app.config.js` picks it up. For EAS builds, add
+   it as a file variable named `GOOGLE_SERVICES_JSON` instead, unless the file is committed.
+3. In Firebase, open Project settings > Service accounts and generate a private key. Never commit it.
+4. In `mobile/`, run `npx eas-cli credentials`, choose Android, and upload that key as the FCM V1
+   service account key.
+5. Build and install the app again. Home shows "SOS alerts are off" if something is missing, and
+   the backend logs any error from Expo, such as `InvalidCredentials`.
+
+#### Losing connection, trips and dead zones
+
+- If the phone loses internet, the app says so and keeps recording SOS locations. They are uploaded
+  after reconnecting. Contacts see "Connection lost" with the last known location and its time.
+- **Share my trip** lets contacts see the latest location for up to 12 hours without an SOS.
+- The app warns before known dead zones. These come from anonymous reports by users and, optionally,
+  from cell tower data.
+- SOS and trip sharing continue while the phone is locked or another app is open, with an ongoing
+  Android notification. They stop if SheSafe is closed from the recent apps list. Dead-zone warnings
+  work only while SheSafe is on screen.
+- **No network here** on Home marks the current 550 m square, so the app warns that person before they
+  return. Others are only warned once 3 people have reported the same square.
+- An SOS pressed while offline is not sent.
+
+`expo-network` and `expo-sqlite` are native modules, so build the development app again.
+
+To add cell tower data, download the country files from [OpenCelliD](https://opencellid.org) (India is
+404 and 405), then import all of them in one run. Repeat about once a month. Check its current licence
+first; the app shows the credit in Profile.
+
+```bash
+cd backend
+npm run import:towers -- 404.csv.gz 405.csv.gz
+```
 
 ### 3. Monorepo commands
 
@@ -81,7 +120,7 @@ From the repository root:
 ```bash
 npm run dev:backend   # start the API
 npm run dev:mobile    # start Metro
-npm test              # backend tests
+npm test              # backend and mobile tests
 npm run typecheck     # type-check backend and mobile
 ```
 
@@ -183,8 +222,8 @@ Expected behavior:
 
 1. User presses and holds the SOS button for approximately three seconds.
 2. Releasing early cancels the activation.
-3. Once activated, the application obtains the user's GPS location.
-4. An emergency session is created on the backend.
+3. Once activated, the alert is sent at once, with a recent location if the phone has one.
+4. An emergency session is created on the backend without waiting for GPS or permission.
 5. Connected and authorized emergency contacts receive an alert through Socket.IO.
 6. Live location tracking starts.
 7. The application displays an active emergency screen.
@@ -416,7 +455,7 @@ Requirements:
 - Persist emergency sessions and location data in MongoDB.
 - Handle disconnected clients and reconnection.
 
-**Important communication limitation:** Socket.IO can deliver real-time alerts only when the receiving application is connected. Since remote push notifications and SMS fallback are excluded, do not claim that a terminated or suspended guardian application will receive an instant alert. Persist emergency information so it can be retrieved when the guardian reconnects.
+**Important communication limitation:** Socket.IO delivers alerts only while the receiving application is connected, so an SOS also sends a push notification. Push delivery is not guaranteed and there is no SMS fallback: do not claim that a contact has received an alert. Persist emergency information so it can be retrieved when the guardian reconnects.
 
 ## 8. Development Plan and Implementation Order
 
@@ -535,8 +574,10 @@ Suggested design:
 4. Do not introduce PostgreSQL or Prisma.
 5. Do not implement AI, machine learning, audio processing, or sound classification.
 6. Do not add voice keyword detection.
-7. Do not add Firebase Cloud Messaging or any remote push notification provider.
-8. Do not add SMS fallback or offline emergency alert functionality.
+7. Send push notifications only for an SOS, through Expo, and never include a location in them.
+8. Do not add SMS fallback or offline emergency alert functionality. Approved exception: offline
+   detection, last known location, trip sharing and dead-zone warnings, as described in
+   `docs/superpowers/specs/2026-12-20-dead-zones-and-last-location-design.md`.
 9. Do not add automatic emergency escalation or countdowns.
 10. Do not introduce additional features without approval.
 11. Keep the existing working functionality intact when modifying code.

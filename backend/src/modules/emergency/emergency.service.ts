@@ -7,13 +7,23 @@ import { LocationHistory, type LocationHistoryDocument } from '../../models/Loca
 import { User } from '../../models/User.js';
 import { emitToEmergency, emitToUser } from '../../sockets/io.js';
 import { ApiError } from '../../utils/ApiError.js';
-import type { CreateEmergencyInput, LocationUpdateInput } from './emergency.schema.js';
+import { FUTURE_TOLERANCE_MS, type HeartbeatFix } from '../presence/connection.js';
+import {
+  offlinePointSchema,
+  type CreateEmergencyInput,
+  type LocationBatchInput,
+  type LocationUpdateInput,
+  type ResolveEmergencyInput,
+} from './emergency.schema.js';
 import {
   buildAlert,
   notifyEmergencyCreated,
+  notifyEmergencyPresence,
   notifyEmergencyResolved,
   type EmergencyAlertPayload,
 } from './emergency.notifications.js';
+
+const END_TOLERANCE_MS = 5_000;
 
 export interface EmergencyOwnerView {
   _id: string;
@@ -67,10 +77,13 @@ export async function createEmergency(
   }
 
   const hasLocation = input.latitude !== undefined && input.longitude !== undefined;
+  const startedAt = new Date();
   const session = await EmergencySession.create({
     userId,
     status: 'active',
-    startedAt: new Date(),
+    startedAt,
+    lastSeenAt: startedAt,
+    lastLocationAt: hasLocation ? startedAt : null,
     lastLatitude: hasLocation ? input.latitude : null,
     lastLongitude: hasLocation ? input.longitude : null,
   });
@@ -81,7 +94,7 @@ export async function createEmergency(
       latitude: input.latitude,
       longitude: input.longitude,
       accuracy: input.accuracy ?? null,
-      recordedAt: new Date(),
+      recordedAt: startedAt,
     });
   }
 
@@ -92,6 +105,7 @@ export async function createEmergency(
 export async function resolveEmergency(
   userId: string,
   emergencyId: string,
+  input: ResolveEmergencyInput = {},
 ): Promise<EmergencySessionDocument> {
   const session = await EmergencySession.findOne({ _id: emergencyId, userId });
   if (!session) throw ApiError.notFound('Emergency session not found');
@@ -100,7 +114,10 @@ export async function resolveEmergency(
   }
 
   session.status = 'resolved';
-  session.resolvedAt = new Date();
+  // An SOS ended offline arrives later with its real end time, kept within the session.
+  const now = Date.now();
+  const requested = input.resolvedAt?.getTime() ?? now;
+  session.resolvedAt = new Date(Math.min(now, Math.max(session.startedAt.getTime(), requested)));
   await session.save();
   await notifyEmergencyResolved(session);
   return session;
@@ -125,6 +142,127 @@ export async function getEmergencyForViewer(
   };
 }
 
+/**
+ * Marks the phone as seen and moves the last location forward. A location recorded
+ * before the stored one is ignored, so late uploads never replace a newer position.
+ */
+async function touchSession(
+  emergencyId: string,
+  userId: string,
+  fix: HeartbeatFix | null,
+): Promise<EmergencySessionDocument | null> {
+  const active = { _id: emergencyId, userId, status: 'active' as const };
+  if (fix) {
+    await EmergencySession.updateOne(
+      { ...active, $or: [{ lastLocationAt: null }, { lastLocationAt: { $lt: fix.recordedAt } }] },
+      {
+        $set: {
+          lastLatitude: fix.latitude,
+          lastLongitude: fix.longitude,
+          lastLocationAt: fix.recordedAt,
+        },
+      },
+    );
+  }
+  return EmergencySession.findOneAndUpdate(
+    active,
+    { $set: { lastSeenAt: new Date(), lossNotified: false } },
+    { returnDocument: 'after' },
+  );
+}
+
+/** Returns false when the session is not active, so the phone can stop sharing. */
+export async function recordHeartbeat(
+  userId: string,
+  emergencyId: string,
+  fix: HeartbeatFix | null,
+): Promise<boolean> {
+  const session = await touchSession(emergencyId, userId, fix);
+  if (!session) return false;
+  await notifyEmergencyPresence(session);
+  return true;
+}
+
+/** Stores points recorded while the phone was offline. Invalid points are skipped. */
+export async function recordLocationBatch(
+  userId: string,
+  input: LocationBatchInput,
+): Promise<{ accepted: number; duplicates: number; rejected: number }> {
+  const session = await EmergencySession.findOne({ _id: input.emergencySessionId, userId });
+  if (!session) throw ApiError.notFound('Emergency session not found');
+
+  // After the SOS ended, points recorded before its end are still accepted: the "ended" notice
+  // may arrive first. The margin covers small differences between the phone and server clocks.
+  const earliest = session.startedAt.getTime();
+  const latest = session.resolvedAt
+    ? session.resolvedAt.getTime() + END_TOLERANCE_MS
+    : Date.now() + FUTURE_TOLERANCE_MS;
+  const points = input.points.flatMap((raw) => {
+    const parsed = offlinePointSchema.safeParse(raw);
+    if (!parsed.success) return [];
+    const time = parsed.data.recordedAt.getTime();
+    return time >= earliest && time <= latest ? [parsed.data] : [];
+  });
+  const rejected = input.points.length - points.length;
+
+  let accepted = 0;
+  if (points.length > 0) {
+    const result = await LocationHistory.bulkWrite(
+      points.map((point) => ({
+        updateOne: {
+          filter: { emergencySessionId: session._id, clientPointId: point.id },
+          update: {
+            $setOnInsert: {
+              latitude: point.latitude,
+              longitude: point.longitude,
+              accuracy: point.accuracy ?? null,
+              recordedAt: point.recordedAt,
+            },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false },
+    );
+    accepted = result.upsertedCount;
+  }
+
+  const newest = points.reduce<(typeof points)[number] | null>(
+    (best, point) => (!best || point.recordedAt > best.recordedAt ? point : best),
+    null,
+  );
+  const updated = await touchSession(session.id, userId, newest);
+  if (updated) {
+    await notifyEmergencyPresence(updated);
+    if (newest && updated.lastLocationAt?.getTime() === newest.recordedAt.getTime()) {
+      const payload = {
+        emergencyId: updated.id,
+        latitude: newest.latitude,
+        longitude: newest.longitude,
+        accuracy: newest.accuracy ?? null,
+        recordedAt: newest.recordedAt.toISOString(),
+        status: updated.status,
+      };
+      emitToEmergency(updated.id, 'emergency:location-updated', payload);
+      emitToUser(userId, 'emergency:location-updated', payload);
+    }
+  }
+  return { accepted, duplicates: points.length - accepted, rejected };
+}
+
+/** Announces each session once when its phone has been silent for too long. */
+export async function sweepEmergencies(silentBefore: Date): Promise<void> {
+  const filter = { status: 'active' as const, lossNotified: false, lastSeenAt: { $lt: silentBefore } };
+  for (const { _id } of await EmergencySession.find(filter).select('_id').lean()) {
+    const session = await EmergencySession.findOneAndUpdate(
+      { ...filter, _id },
+      { $set: { lossNotified: true } },
+      { returnDocument: 'after' },
+    );
+    if (session) await notifyEmergencyPresence(session);
+  }
+}
+
 export async function recordLocation(
   userId: string,
   input: LocationUpdateInput,
@@ -141,6 +279,9 @@ export async function recordLocation(
   const recordedAt = new Date();
   session.lastLatitude = input.latitude;
   session.lastLongitude = input.longitude;
+  session.lastLocationAt = recordedAt;
+  session.lastSeenAt = recordedAt;
+  session.lossNotified = false;
   await session.save();
 
   const location = await LocationHistory.create({

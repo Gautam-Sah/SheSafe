@@ -9,6 +9,12 @@ export interface IEmergencySession {
   resolvedAt: Date | null;
   lastLatitude: number | null;
   lastLongitude: number | null;
+  /** When the last location was recorded on the phone, not when it arrived. */
+  lastLocationAt: Date | null;
+  /** When the phone last contacted the server about this session. */
+  lastSeenAt: Date | null;
+  /** True once contacts were told the connection was lost; cleared on recovery. */
+  lossNotified: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -33,12 +39,16 @@ const sessionSchema = new Schema<IEmergencySession>(
     resolvedAt: { type: Date, default: null },
     lastLatitude: { type: Number, default: null, min: -90, max: 90 },
     lastLongitude: { type: Number, default: null, min: -180, max: 180 },
+    lastLocationAt: { type: Date, default: null },
+    lastSeenAt: { type: Date, default: null },
+    lossNotified: { type: Boolean, default: false },
   },
   {
     timestamps: true,
     toJSON: {
       transform: (_doc, ret: Record<string, unknown>) => {
         delete ret.__v;
+        delete ret.lossNotified;
         return ret;
       },
     },

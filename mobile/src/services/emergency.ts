@@ -1,3 +1,4 @@
+import type { StoredPoint } from '../storage/types';
 import type {
   EmergencyAlert,
   EmergencyOwner,
@@ -42,27 +43,31 @@ export async function fetchEmergency(
   return data;
 }
 
-export async function resolveEmergency(emergencyId: string): Promise<EmergencySession> {
+export async function resolveEmergency(
+  emergencyId: string,
+  resolvedAt?: string,
+): Promise<EmergencySession> {
   const { data } = await api.patch<{ emergency: EmergencySession }>(
     `/emergency/${emergencyId}/resolve`,
+    { resolvedAt },
   );
   return data.emergency;
 }
 
-export async function updateLocation(
+export async function uploadPoints(
   emergencySessionId: string,
-  coordinate: Coordinate,
-): Promise<{ emergency: EmergencySession; location: LocationPoint }> {
-  const { data } = await api.post<{
-    emergency: EmergencySession;
-    location: LocationPoint;
-  }>('/location/update', {
+  points: StoredPoint[],
+): Promise<void> {
+  await api.post('/location/batch', {
     emergencySessionId,
-    latitude: coordinate.latitude,
-    longitude: coordinate.longitude,
-    accuracy: coordinate.accuracy ?? undefined,
+    points: points.map(({ id, latitude, longitude, accuracy, recordedAt }) => ({
+      id,
+      latitude,
+      longitude,
+      accuracy,
+      recordedAt,
+    })),
   });
-  return data;
 }
 
 export async function fetchLocationHistory(emergencyId: string): Promise<LocationPoint[]> {

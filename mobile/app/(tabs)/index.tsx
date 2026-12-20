@@ -5,12 +5,16 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { MessageBanner } from '../../src/components/MessageBanner';
 import { Screen } from '../../src/components/Screen';
+import { MarkDeadZone } from '../../src/components/MarkDeadZone';
+import { PushNotice } from '../../src/components/PushNotice';
+import { PresenceNotice } from '../../src/components/PresenceNotice';
 import { SOSButton } from '../../src/components/SOSButton';
+import { SharedTrips, TripSection } from '../../src/components/TripSection';
 import { colors, fonts, radius, shadow, spacing } from '../../src/constants/theme';
 import { useAuthStore } from '../../src/store/authStore';
 import { useEmergencyStore } from '../../src/store/emergencyStore';
 import { useFakeCallStore } from '../../src/store/fakeCallStore';
-import { getApiErrorMessage } from '../../src/utils/errors';
+import { errorKind, getApiErrorMessage } from '../../src/utils/errors';
 import { initials } from '../../src/utils/validation';
 
 function greeting(): string {
@@ -48,7 +52,11 @@ export default function HomeScreen() {
       await startSOS();
       router.push('/emergency/active');
     } catch (error) {
-      setSosError(getApiErrorMessage(error));
+      setSosError(
+        errorKind(error) === 'network'
+          ? 'We could not confirm your SOS. Assume nobody has been alerted: try again, or call for help.'
+          : getApiErrorMessage(error),
+      );
     }
   };
 
@@ -95,15 +103,18 @@ export default function HomeScreen() {
             <Text style={styles.alertTitle}>{alert.ownerName} needs help</Text>
             <Text style={styles.alertBody}>
               {alert.status === 'active'
-                ? 'A trusted contact started an emergency and is sharing live location.'
+                ? 'A trusted contact started an emergency.'
                 : 'This emergency has been resolved.'}
             </Text>
+            {alert.status === 'active' ? (
+              <PresenceNotice lastSeenAt={alert.lastSeenAt} lastLocationAt={alert.lastLocationAt} />
+            ) : null}
             <View style={styles.alertActions}>
               <Pressable
                 onPress={() => router.push(`/emergency/${alert.emergencyId}`)}
                 hitSlop={6}
               >
-                <Text style={styles.alertLink}>View live location</Text>
+                <Text style={styles.alertLink}>View location</Text>
               </Pressable>
               <Pressable onPress={() => dismissAlert(alert.emergencyId)} hitSlop={6}>
                 <Text style={styles.alertDismiss}>Dismiss</Text>
@@ -112,6 +123,8 @@ export default function HomeScreen() {
           </View>
         </View>
       ))}
+
+      <SharedTrips />
 
       {sosError ? <MessageBanner message={sosError} /> : null}
 
@@ -127,7 +140,7 @@ export default function HomeScreen() {
           </View>
           <View style={styles.alertText}>
             <Text style={styles.alertTitle}>Emergency active</Text>
-            <Text style={styles.alertBody}>Live location sharing is running. Tap to manage.</Text>
+            <Text style={styles.alertBody}>Tap to see location sharing or to resolve it.</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.textOnDark} />
         </Pressable>
@@ -136,6 +149,10 @@ export default function HomeScreen() {
           <SOSButton onActivated={() => void handleSOS()} busy={startingSOS} />
         </View>
       )}
+
+      <PushNotice />
+      <TripSection />
+      <MarkDeadZone />
 
       <View style={styles.quickActions}>
         <Pressable

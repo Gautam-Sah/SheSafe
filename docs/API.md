@@ -18,7 +18,8 @@ Validation errors use HTTP 400 with:
 
 ### `GET /api/health`
 
-Public. Returns `{ "status": "ok", "environment": "development", "timestamp": "..." }`.
+Public. Returns `{ "status": "ok", "environment": "development", "timestamp": "...", "uptimeSeconds": 120 }`.
+Phones poll it to detect lost internet, so it is not rate limited.
 
 ## Authentication
 
@@ -177,14 +178,19 @@ Starting a session accepts optional first coordinates:
 ```
 
 - A user can have only one active session; a second start returns `409`.
-- Omitting coordinates is allowed when GPS permission is denied; location can be added later.
+- Coordinates are optional. The app sends the alert without waiting for GPS and adds the location
+  as soon as it is known.
 - `GET /api/emergency/:id` returns `{ emergency, owner: { name, phone } }`.
 - A guardian account is authorized when its phone number matches one of the owner's emergency
   contacts. Everyone else receives `404`.
 - `GET /api/emergency/shared` returns `{ alerts }` for all active sessions started by owners who
   saved the viewer's account phone as a contact. This is how a guardian recovers alerts after
   opening the app or reconnecting; it never includes resolved sessions.
-- Resolution is owner-only and sets `resolvedAt`; location updates are rejected afterwards.
+- Resolution is owner-only and sets `resolvedAt`; location updates are rejected afterwards. The body
+  may contain `resolvedAt` for an SOS that was ended offline. It is kept between the start and now.
+- Sessions and alerts include `lastLocationAt` (when the last location was recorded) and `lastSeenAt`
+  (when the phone last made contact). Alerts also include `connection`: `live`, or `lost` after 45
+  seconds without contact.
 - No automatic escalation or countdown exists; sessions only end through this endpoint.
 
 ## Live Location
@@ -203,6 +209,55 @@ Starting a session accepts optional first coordinates:
 Owner only, active sessions only. Persists a location point, updates the session's last
 coordinates, and broadcasts `emergency:location-updated` over Socket.IO. Returns `201` with
 `{ emergency, location }`.
+
+### `POST /api/location/batch`
+
+Uploads up to 100 points recorded offline. Each point has an `id` created on the phone, so retrying is
+safe. An older point never replaces a newer last location.
+
+```json
+{
+  "emergencySessionId": "…",
+  "points": [
+    { "id": "…", "latitude": 12.97, "longitude": 77.59, "accuracy": 8, "recordedAt": "2026-12-20T10:00:00.000Z" }
+  ]
+}
+```
+
+Returns `{ accepted, duplicates, rejected }`. Points recorded before the SOS started, more than one
+minute in the future, or with invalid values are rejected without affecting the others. After an SOS
+has ended, points recorded before its end are still accepted.
+
+## Trips
+
+Location sharing without an SOS. Only the latest location is stored. The same contacts who can see an
+SOS can see a trip.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/trips` | Start with `{ latitude, longitude }`; `409` if one is running |
+| `GET` | `/api/trips/active` | Your running trip, or `null` |
+| `GET` | `/api/trips/shared` | Trips shared with you, except while that person has an active SOS |
+| `GET` | `/api/trips/viewers` | Your contacts and whether each can see a trip |
+| `GET` | `/api/trips/:id` | One trip, for the owner or an authorized contact |
+| `POST` | `/api/trips/:id/extend` | Add 12 hours, during the last 30 minutes only |
+| `POST` | `/api/trips/:id/end` | End and delete the trip; safe to repeat |
+
+A trip lasts 12 hours. If the phone has gone silent by then, its last location stays visible until 24
+hours after it was last seen.
+
+## Dead Zones
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/zones?latitude=…&longitude=…` | Squares within about 25 km |
+| `POST` | `/api/zones/reports` | Up to 200 `{ y, x, day, online }` reports |
+
+A square is 0.005 degrees: `y = floor(latitude * 200)`, `x = floor(longitude * 200)`. The response is
+`{ confirmed, possible, attribution }`, with squares as `[y, x]`. Confirmed squares have offline reports
+from at least 3 people in 30 days, and at least 60% of reporters. Possible squares have no known cell
+tower in range, but towers within 30 km. Reports are stored under a one-way code for each person and
+square, and deleted after 30 days.
 
 ## Nearby Facilities
 
@@ -238,23 +293,44 @@ Client to server:
 - `emergency:leave` `{ emergencyId }`
 - `emergency:location-update` `{ emergencySessionId, latitude, longitude, accuracy? }` — owner only.
 
+- `presence:heartbeat` `{ emergencyId?, tripId?, fix? }`: sent every 5 seconds during an SOS or trip,
+  even when standing still. `fix` is `{ latitude, longitude, accuracy?, recordedAt }`. The reply has
+  `emergencyActive` and `tripActive`, which are `false` once that session is over.
+
 Server to client:
 
 - `emergency:created` — owner's user room when a session starts.
 - `emergency:alert` — accounts whose phone matches one of the owner's emergency contacts.
 - `emergency:location-updated` — emergency room and owner room.
-- `emergency:resolved` — emergency room and owner room.
+- `emergency:presence` — owner and contacts: last location, `lastLocationAt`, `lastSeenAt`, `connection`.
+- `emergency:resolved` — emergency room, owner and contacts.
+- `trip:updated` — owner and contacts, on each heartbeat and when contact is lost.
+- `trip:ended` `{ tripId, reason }` — owner and contacts; `reason` is `ended` or `expired`.
 
-Alerts reach only connected clients. There is no push notification or SMS fallback, so a closed
-or suspended guardian app will not receive an instant alert. Persisted sessions and location
-history remain available when it reconnects.
+## Push Notifications
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/push/token` | `{ token }`: send SOS alerts for this account to this phone |
+| `DELETE` | `/api/push/token` | `{ token }`: stop alerts to this phone. No login needed |
+
+Contacts get a notification when an SOS starts or ends, even with the app closed. It contains the
+owner's name and the emergency ID, never a location. It is sent through Expo and Google and can
+arrive late or not at all, so it adds to the Socket.IO alert. There is no SMS fallback.
+
+`POST /api/presence` takes the same body as `presence:heartbeat` and returns
+`{ emergencyActive?, tripActive? }`. The app uses it while the phone is locked.
 
 ## Security Notes
 
 - Passwords and password hashes are never returned by the API.
 - `passwordHash` is excluded from queries by default.
 - All request bodies are validated with Zod before reaching route logic.
-- Authentication attempts are rate-limited; all routes share a global rate limiter.
+- Requests are limited per 15 minutes and per signed-in account: 1,500 for SOS, location, presence
+  and trips, and a separate 600 for everything else. Signed-out requests are limited to 300 per IP
+  address in each group.
+- Only failed sign-ins count towards the sign-in limits: 20 per email and IP address, 100 per IP
+  address.
 - Helmet security headers and a restricted CORS origin list are enabled.
 - Resource ownership is checked on every account-scoped route.
 - Emergency contacts are capped at five per user and priority values are unique per user.

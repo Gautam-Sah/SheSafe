@@ -3,6 +3,8 @@ import { Device } from '../../models/Device.js';
 import { EmergencyContact } from '../../models/EmergencyContact.js';
 import { EmergencySession } from '../../models/EmergencySession.js';
 import { LocationHistory } from '../../models/LocationHistory.js';
+import { PushToken } from '../../models/PushToken.js';
+import { TripSession } from '../../models/TripSession.js';
 import { User, type UserDocument } from '../../models/User.js';
 import { ApiError } from '../../utils/ApiError.js';
 import type { ChangePasswordInput, UpdateProfileInput } from './users.schema.js';
@@ -54,6 +56,8 @@ export async function deleteAccount(userId: string): Promise<void> {
     EmergencySession.deleteMany({ userId }),
     EmergencyContact.deleteMany({ userId }),
     Device.deleteMany({ userId }),
+    TripSession.deleteMany({ userId }),
+    PushToken.deleteMany({ userId }),
   ]);
 
   const deleted = await User.findByIdAndDelete(userId);
